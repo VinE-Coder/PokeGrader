@@ -1,0 +1,20 @@
+from inference_sdk import InferenceHTTPClient
+
+client = InferenceHTTPClient(
+    api_url="https://serverless.roboflow.com",
+    api_key=""
+)
+
+result = client.run_workflow(
+    workspace_name="pokegrader",
+    workflow_id="custom-workflow",
+    images={
+        "image": "https://i.ebayimg.com/images/g/8iIAAOSwK8dgPaCB/s-l400.jpg"
+    },
+    use_cache=True
+)
+
+# Extracts grading summary from workflow output
+grading_output = result[0]["Workflow"]["output"]
+print("\n Card Grading Summary:")
+print(grading_output)
