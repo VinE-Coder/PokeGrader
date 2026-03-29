@@ -1,0 +1,151 @@
+import streamlit as st
+from inference_sdk import InferenceHTTPClient
+from PIL import Image
+import requests
+from io import BytesIO
+import tempfile
+import plotly.graph_objects as go
+import re
+
+# Roboflow client
+client = InferenceHTTPClient(
+    api_url="https://serverless.roboflow.com",
+    api_key=""
+)
+
+st.set_page_config(page_title="PokeGrader", layout="centered")
+
+st.markdown("""
+    <style>
+    html, body, [class*="css"] {
+        background-color: #0d1117;
+        color: #e6edf3;
+        font-family: 'Segoe UI', sans-serif;
+    }
+    .main {
+        padding-top: 2rem;
+    }
+    h1, h2, h3 {
+        color: #58a6ff;
+    }
+    .stRadio > div {
+        flex-direction: row !important;
+    }
+    .stButton>button {
+        background: linear-gradient(135deg, #0f2027, #203a43, #2c5364);
+        color: #e6edf3;
+        border: 1px solid #58a6ff;
+        padding: 0.6rem 1.5rem;
+        border-radius: 10px;
+        font-size: 16px;
+        transition: all 0.3s ease-in-out;
+    }
+    .stButton>button:hover {
+        background: linear-gradient(135deg, #1c1f24, #2c2f36);
+        color: #58a6ff;
+        border: 1px solid #58a6ff;
+        transform: scale(1.03);
+    }
+    input, .stTextInput>div>div>input {
+        background-color: #161b22;
+        color: #e6edf3;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 10px;
+    }
+    .stFileUploader, .stRadio, .stTextInput {
+        margin-bottom: 1.5rem;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+st.markdown("<h1 style='text-align:center;'>PokeGrader: Card Condition Estimator - Made By LeGoat Vin</h1>", unsafe_allow_html=True)
+
+# input
+input_method = st.radio("Choose Image Input Method", ["Upload", "URL"])
+image_path_or_url = None
+image = None
+
+if input_method == "Upload":
+    uploaded_file = st.file_uploader("Upload your Pokémon card", type=["jpg", "jpeg", "png"])
+    if uploaded_file:
+        image = Image.open(uploaded_file)
+        st.image(image, caption="Uploaded Card", use_column_width=True)
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp_file:
+            tmp_file.write(uploaded_file.read())
+            image_path_or_url = tmp_file.name
+
+else:
+    url = st.text_input("Paste Image URL")
+    if url:
+        try:
+            response = requests.get(url)
+            image = Image.open(BytesIO(response.content))
+            st.image(image, caption="Image from URL", use_column_width=True)
+            image_path_or_url = url
+        except Exception as e:
+            st.error(f"Error loading image: {e}")
+
+if image_path_or_url and st.button("Analyze and Grade"):
+    with st.spinner("Analyzing your card..."):
+        try:
+            result = client.run_workflow(
+                workspace_name="pokegrader",
+                workflow_id="custom-workflow",
+                images={"image": image_path_or_url},
+                use_cache=True
+            )
+
+            output = result[0]["open_ai"]["output"]
+            match = re.search(r"PSA\s*[-:]?\s*(\d+)", output, re.IGNORECASE)
+            psa_score = int(match.group(1)) if match else None
+
+            if psa_score:
+                psa_score = min(max(psa_score, 1), 10)
+
+                st.markdown(f"""
+                    <div style='text-align:center; margin-top: 20px;'>
+                        <span style='font-size:72px; font-weight:800; color:#58a6ff;'>PSA-{psa_score}</span>
+                    </div>
+                """, unsafe_allow_html=True)
+
+                fig = go.Figure(go.Indicator(
+                    mode="gauge+number",
+                    value=psa_score * 10,
+                    number={'suffix': "%", 'font': {'size': 38, 'color': '#58a6ff'}},
+                    gauge={
+                        'axis': {'range': [0, 100], 'tickcolor': '#888'},
+                        'bar': {'color': "#58a6ff", 'thickness': 0.25},
+                        'bgcolor': "black",
+                        'borderwidth': 2,
+                        'bordercolor': "#30363d",
+                        'steps': [
+                            {'range': [0, 40], 'color': '#330000'},
+                            {'range': [40, 70], 'color': '#3d2c00'},
+                            {'range': [70, 100], 'color': '#002b1a'}
+                        ],
+                    },
+                    title={'text': "Grading Confidence", 'font': {'size': 24, 'color': '#e6edf3'}}
+                ))
+
+                fig.update_layout(
+                    height=350,
+                    margin=dict(t=30, b=20, l=20, r=20),
+                    paper_bgcolor="#0d1117",
+                    font=dict(color="#e6edf3")
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.warning("Could not determine a PSA score.")
+
+            st.markdown("### Grading Summary")
+            st.markdown(f"""
+                <div style='background:#161b22; border:1px solid #30363d; padding:15px; border-radius:10px; color:#e6edf3;'>
+                    {output}
+                </div>
+            """, unsafe_allow_html=True)
+
+        except Exception as e:
+            st.error(f"Error during grading: {e}")
